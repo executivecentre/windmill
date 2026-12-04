@@ -376,6 +376,55 @@ async fn pending_oauth_account_becomes_password_account(db: Pool<Postgres>) -> a
     Ok(())
 }
 
+/// A `RequireSso` ruleset refuses its members a password login, however they would get one.
+#[sqlx::test(migrations = "../migrations", fixtures("base"))]
+async fn pending_oauth_member_gets_no_password_where_sso_is_required(
+    db: Pool<Postgres>,
+) -> anyhow::Result<()> {
+    initialize_tracing().await;
+    let server = ApiServer::start(db.clone()).await?;
+    let port = server.addr.port();
+
+    let resp = create(
+        port,
+        "SECRET_TOKEN",
+        json!({"email": "grace@example.com", "super_admin": false,
+               "login_type": "pending_oauth"}),
+    )
+    .await?;
+    assert_eq!(resp.status(), 201);
+    sqlx::query(
+        "INSERT INTO usr (workspace_id, email, username, is_admin, operator)
+         VALUES ('test-workspace', 'grace@example.com', 'grace', false, false)",
+    )
+    .execute(&db)
+    .await?;
+    // 1 << 7 is `ProtectionRules::REQUIRE_SSO`.
+    sqlx::query(
+        "INSERT INTO workspace_protection_rule (workspace_id, name, rules, bypass_groups, bypass_users)
+         VALUES ('test-workspace', 'sso', 1 << 7, '{}', '{}')",
+    )
+    .execute(&db)
+    .await?;
+
+    let resp = client()
+        .post(format!(
+            "http://localhost:{port}/api/users/set_password_of/grace@example.com"
+        ))
+        .bearer_auth("SECRET_TOKEN")
+        .json(&json!({"password": PASSWORD}))
+        .send()
+        .await?;
+    assert_eq!(resp.status(), 400, "{}", resp.text().await?);
+    let login_type: String =
+        sqlx::query_scalar("SELECT login_type FROM password WHERE email = 'grace@example.com'")
+            .fetch_one(&db)
+            .await?;
+    assert_eq!(login_type, "pending_oauth");
+
+    Ok(())
+}
+
 /// The CE build capped instances at 50 users and 10 SSO users.
 #[sqlx::test(migrations = "../migrations", fixtures("base"))]
 async fn accounts_above_former_ce_caps(db: Pool<Postgres>) -> anyhow::Result<()> {

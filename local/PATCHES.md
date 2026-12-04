@@ -364,7 +364,9 @@ compile.
   and a provider that requires PKCE cannot sign users in.
 - `backend/windmill-api/src/users_oss_local.rs`: user creation, password changes (Argon2id) and
   the account insertion SSO sign-in shares, which also joins each new account to the workspaces
-  that auto-add or auto-invite it.
+  that auto-add or auto-invite it. Setting a password on a `pending_oauth` account makes it a
+  password account, which upstream's `check_password_login_allowed` refuses for a member a
+  `RequireSso` ruleset holds.
 - `backend/windmill-api-workspaces/src/workspaces_oss_local.rs`: workspace auto-add and
   auto-invite. The setting is `workspace_settings.auto_invite` in the shape the frontend reads
   (`enabled`, `domain`, `operator`, `role`, `mode`), beside the Enterprise instance-group keys,
@@ -375,7 +377,8 @@ compile.
   whose setting cannot be applied, such as one naming a deleted role, is skipped with a warning
   and never fails the account's creation. Auto-add needs instance-wide usernames (automated
   username creation, on by default), and sends no `UserAddedWorkspace` instance event, which a
-  manual add sends.
+  manual add sends. It leaves out a password account where a `RequireSso` ruleset holds it
+  (upstream's `check_new_member_sso`, which every other way into a workspace calls).
 - `frontend/src/lib/branding.ts`: the brand in one place, `BRAND_NAME`, `BRAND_COLOR` and the
   mark (`BRAND_MARK_PATH` in a `BRAND_MARK_SIZE` square). Every patched brand spot reads it;
   `static/logo.svg` repeats the mark and colour, `static/manifest.webmanifest` the name, and the

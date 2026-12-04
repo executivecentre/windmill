@@ -15,6 +15,7 @@ use windmill_common::{
     oauth2::InstanceEvent,
     usernames::generate_instance_wide_unique_username,
     users::{has_any_account, usr_accepts_email, PENDING_OAUTH_LOGIN_TYPE, VALID_EMAIL},
+    workspaces::check_password_login_allowed,
 };
 
 use crate::db::{ApiAuthed, DB};
@@ -205,19 +206,27 @@ pub(super) async fn set_password(
 
     // `pending_oauth` accounts have no credential yet; setting one turns them into password
     // accounts. Every other login type belongs to its identity provider and keeps no password.
-    let updated = sqlx::query(
-        "UPDATE password SET password_hash = $1, login_type = $2
-         WHERE email = $3 AND login_type IN ($2, $4)",
+    let mut tx = db.begin().await?;
+    let previous = sqlx::query_scalar::<_, String>(
+        "WITH old AS (SELECT login_type FROM password WHERE email = $3)
+         UPDATE password SET password_hash = $1, login_type = $2
+         WHERE email = $3 AND login_type IN ($2, $4)
+         RETURNING (SELECT login_type FROM old)",
     )
     .bind(&password_hash)
     .bind(PASSWORD_LOGIN_TYPE)
     .bind(&email)
     .bind(PENDING_OAUTH_LOGIN_TYPE)
-    .execute(&db)
-    .await?
-    .rows_affected();
+    .fetch_optional(&mut *tx)
+    .await?;
+    // Becoming a password account is refused where a `RequireSso` ruleset holds the member, as
+    // `set_login_type` refuses it.
+    if previous.as_deref() == Some(PENDING_OAUTH_LOGIN_TYPE) {
+        check_password_login_allowed(&mut *tx, &email).await?;
+    }
+    tx.commit().await?;
 
-    if updated == 0 {
+    if previous.is_none() {
         let exists =
             sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM password WHERE email = $1)")
                 .bind(&email)

@@ -13,6 +13,7 @@ use windmill_common::{
     roles::{default_role_name, workspace_roles, workspace_roles_on, EffectiveRole, OPERATOR_ROLE},
     utils::require_admin,
     worker::CLOUD_HOSTED,
+    workspaces::check_new_member_sso,
     DB,
 };
 
@@ -240,7 +241,8 @@ pub async fn join_auto_invite_workspaces(
             Ok(false) => {
                 tracing::warn!(
                     "{email} did not join workspace {w_id} automatically: it has no \
-                     instance-wide username, or another member holds it"
+                     instance-wide username, another member holds it, or the workspace \
+                     requires SSO and the account signs in with a password"
                 );
                 savepoint.commit().await?
             }
@@ -317,7 +319,7 @@ async fn apply(
 }
 
 /// Adds `email` to `w_id` as `add_user` adds a member, marked as auto-added; false when another
-/// member holds `username`.
+/// member holds `username`, or a `RequireSso` ruleset of `w_id` refuses a password account.
 async fn add_member(
     conn: &mut PgConnection,
     w_id: &str,
@@ -325,6 +327,11 @@ async fn add_member(
     username: &str,
     s: &DomainSetting,
 ) -> Result<bool> {
+    match check_new_member_sso(&mut *conn, w_id, email, Some(username)).await {
+        Ok(()) => {}
+        Err(Error::BadRequest(_)) => return Ok(false),
+        Err(e) => return Err(e),
+    }
     let added = sqlx::query(
         "INSERT INTO usr (workspace_id, email, username, is_admin, operator, workspace_role, added_via)
          SELECT $1, $2, $3, false, $4, $5, jsonb_build_object('source', 'domain', 'domain', $6::text)

@@ -158,3 +158,43 @@ async fn auto_invite_invites_new_accounts_and_never_blocks_one(
     assert_eq!(membership(&db, "blocked@example.com").await?, None);
     Ok(())
 }
+
+/// A `RequireSso` ruleset keeps password accounts out of its workspace on every way in.
+#[sqlx::test(migrations = "../migrations", fixtures("base"))]
+async fn auto_add_leaves_out_password_accounts_where_sso_is_required(
+    db: Pool<Postgres>,
+) -> anyhow::Result<()> {
+    initialize_tracing().await;
+    let server = ApiServer::start(db.clone()).await?;
+    let port = server.addr.port();
+    // 1 << 7 is `ProtectionRules::REQUIRE_SSO`.
+    sqlx::query(
+        "INSERT INTO workspace_protection_rule (workspace_id, name, rules, bypass_groups, bypass_users)
+         VALUES ($1, 'sso', 1 << 7, '{}', '{}')",
+    )
+    .bind(W_ID)
+    .execute(&db)
+    .await?;
+    create_account(port, "early@example.com").await?;
+
+    edit_auto_invite(
+        port,
+        json!({"is_admin": false, "operator": false, "role": "developer",
+               "invite_all": true, "auto_add": true}),
+    )
+    .await?;
+    assert_eq!(membership(&db, "early@example.com").await?, None);
+    create_account(port, "late@example.com").await?;
+    assert_eq!(membership(&db, "late@example.com").await?, None);
+
+    let resp = client()
+        .post(format!("http://localhost:{port}/api/users/create"))
+        .bearer_auth("SECRET_TOKEN")
+        .json(&json!({"email": "sso@example.com", "super_admin": false,
+                      "login_type": "pending_oauth"}))
+        .send()
+        .await?;
+    assert_eq!(resp.status(), 201, "{}", resp.text().await?);
+    assert!(membership(&db, "sso@example.com").await?.is_some());
+    Ok(())
+}
