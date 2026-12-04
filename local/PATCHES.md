@@ -184,6 +184,13 @@ Windmill's migrations only move forward: back up the database before a new relea
 - **Reason**: the first thing every page load paints.
 - **Re-apply**: replace the SVG inside `#svelte-global-loader` with the `<img>` again, and its
   styles with `#wm-splash-mark`'s.
+- **Change**: the public app script (`/public/…`, `/a/…`) also sets the `dark` class on `<html>`
+  where it paints the dark body background.
+- **Reason**: only `PublicApp.svelte` sets that class, and the sign-in, no-access and not-found
+  cards of `PublicAppFrame.svelte` render without it: light-theme text and cards on the dark
+  background.
+- **Re-apply**: toggle the class next to `data-wm-public-app`. Drop it once upstream sets the
+  class for those cards itself.
 
 ### `frontend/static/manifest.webmanifest`
 

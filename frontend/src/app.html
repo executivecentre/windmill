@@ -200,6 +200,9 @@
 					dark = mode ? mode === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches
 				} catch (_) {}
 				document.documentElement.setAttribute('data-wm-public-app', dark ? 'dark' : '')
+				// Local patch (local/PATCHES.md): the class too. PublicApp alone sets it, and the
+				// sign-in and error cards render without it: light cards on the dark page.
+				document.documentElement.classList.toggle('dark', dark)
 				if (new URLSearchParams(location.search).get('wm_embed') === '1') return
 				var prefetched = (window.__wmPublicAppPrefetch = {})
 				function get(url) {
