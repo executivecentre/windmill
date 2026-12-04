@@ -13,7 +13,7 @@
 	import DropdownV2Inner from './DropdownV2Inner.svelte'
 	import { pointerDownOutside } from '$lib/utils'
 	import { createDropdownMenu, melt, createSync } from '@melt-ui/svelte'
-	import { overlayPortalTarget } from '$lib/components/common/overlayHost.svelte'
+	import { overlayPortalTarget, overlayShown } from '$lib/components/common/overlayHost.svelte'
 	import type { MenubarMenuElements } from '@melt-ui/svelte'
 	import ResolveOpen from '$lib/components/common/menu/ResolveOpen.svelte'
 	import Button from '$lib/components/common/button/Button.svelte'
@@ -46,6 +46,10 @@
 		size?: ButtonType.UnifiedSize
 		btnText?: string
 		buttonReplacement?: import('svelte').Snippet
+		/** The trigger's accessible name and tooltip, for a `buttonReplacement` without text
+		 * that names it. The replacement renders inside the trigger button, so it must not be a
+		 * button itself. */
+		triggerLabel?: string
 		// In customMenu mode the snippet receives the melt-ui `item` action store
 		// (so consumers can wrap rows in <MenuItem> for arrow-key navigation + aria)
 		// and `builders` (so they can compose melt submenus, e.g. via DropdownSubmenuItem).
@@ -81,6 +85,7 @@
 		btnText = '',
 		btnId = undefined,
 		buttonReplacement,
+		triggerLabel = undefined,
 		menu,
 		maxHeight = undefined
 	}: Props = $props()
@@ -89,6 +94,7 @@
 
 	// Overlays belong to the enclosing pane when there is one — see overlayHost.
 	const hostPortal = overlayPortalTarget('body')
+	const shown = overlayShown()
 
 	const {
 		elements: { menu: menuEl, item, trigger },
@@ -180,6 +186,8 @@
 		}
 	}}
 	id={btnId}
+	aria-label={triggerLabel}
+	title={triggerLabel}
 	data-menu
 >
 	{#if buttonReplacement}
@@ -198,11 +206,11 @@
 	{/if}
 </button>
 
-{#if open && !hidePopup}
+{#if open && !hidePopup && shown()}
 	<div
 		use:melt={$menuEl}
 		data-menu
-		class="z-[6000] transition-all duration-100 flex flex-col"
+		class="z-[6000] transition-all duration-100 flex flex-col outline-none"
 		transition:placementFly={{ duration: enableFlyTransition ? 100 : 0, placement }}
 	>
 		{#if customMenu}

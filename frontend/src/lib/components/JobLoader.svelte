@@ -250,7 +250,8 @@
 	export async function runFlowByPath(
 		path: string,
 		args: Record<string, any>,
-		callbacks?: Callbacks
+		callbacks?: Callbacks,
+		tag?: string
 	): Promise<string> {
 		return abstractRun(
 			() =>
@@ -258,7 +259,8 @@
 					workspace: workspace!,
 					path: path ?? '',
 					requestBody: args,
-					skipPreprocessor: true
+					skipPreprocessor: true,
+					tag
 				}),
 			callbacks
 		)
@@ -415,6 +417,8 @@
 		syncIteration = 0
 		errorIteration = 0
 		currentId = testId
+		// Else turning logs back on fetches the previously watched job's logs into this one.
+		lastCompletedJobId = undefined
 		scriptProgress = undefined
 		notfound = false
 		loadError = undefined
@@ -453,6 +457,9 @@
 											: completedResult
 									njob.raw_code ??= job?.raw_code
 									njob.raw_flow = job?.raw_flow ?? njob.raw_flow
+									njob.token_prefix ??= job?.token_prefix
+									njob.token_label ??= job?.token_label
+									njob.token_owner ??= job?.token_owner
 									job = njob
 									await onJobCompleted(testId, job, callbacks)
 								}
@@ -887,6 +894,10 @@
 									// steps), so keep the code fetched with the initial job.
 									njob.raw_code ??= job?.raw_code
 									njob.raw_flow = job?.raw_flow ?? njob.raw_flow
+									// Only the single-job GET carries the token that started the run.
+									njob.token_prefix ??= job?.token_prefix
+									njob.token_label ??= job?.token_label
+									njob.token_owner ??= job?.token_owner
 									job = njob
 									onJobCompleted(id, job, callbacks)
 								}

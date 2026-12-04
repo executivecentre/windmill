@@ -10,7 +10,7 @@ use crate::db::{Authable, UserDB};
 use crate::error::{self, Error};
 use crate::scripts::ScriptHash;
 use crate::secret_backend::{get_secret_value, resolves_externally};
-use crate::utils::{strip_json_nul, WarnAfterExt};
+use crate::utils::{strip_json_nul, PlainValue, WarnAfterExt};
 use crate::worker::{to_raw_value, Connection};
 use crate::workspace_crypt::CipherFormat;
 pub use crate::workspace_crypt::WorkspaceCrypt;
@@ -43,12 +43,15 @@ pub fn untrusted_arg_interpolates(arg: &str) -> bool {
 }
 
 /// `args`, which an untrusted user controls on a job that runs as someone else, with every one the
-/// worker would interpolate rewritten so it no longer is. The others keep their exact text.
+/// worker would interpolate rewritten so it no longer is. The others keep their exact text, but
+/// one named like serde_json's raw value key is dropped: a flow reading `flow_input` as a `Value`
+/// would get the JSON text in it in place of the args.
 pub fn omit_untrusted_interpolation(
     args: HashMap<String, Box<RawValue>>,
     resource_omitted: &str,
 ) -> HashMap<String, Box<RawValue>> {
     args.into_iter()
+        .filter(|(k, _)| decoded(&serde_json::json!({ k: 0 }).to_string()).is_some())
         .map(|(k, v)| {
             if !may_reference(v.get()) {
                 return (k, v);
@@ -60,13 +63,23 @@ pub fn omit_untrusted_interpolation(
                     to_raw_value(&d)
                 }
                 None => to_raw_value(
-                    &"This argument has been omitted for security reasons: it could not be checked",
+                    &"This argument was not passed: it could not be checked for variable or \
+                      resource references",
                 ),
             };
             (k, v)
         })
         .collect()
 }
+
+/// `text`, handed as a string to jobs that run under another identity than its writer's, with
+/// every reference rewritten as [`omit_untrusted_interpolation`] would.
+pub fn omit_untrusted_text(text: &str) -> String {
+    omitted(text, UNRESOLVED_RESOURCE)
+}
+
+/// What replaces a `$res:` prefix the worker is not to resolve, before the path it named.
+pub const UNRESOLVED_RESOURCE: &str = "The following resource reference was not resolved: ";
 
 /// Without a `$`, spelled out or escaped, an argument holds no reference however jsonb rewrites
 /// it, so it needs no decoding, even one serde_json cannot read.
@@ -76,9 +89,11 @@ fn may_reference(arg: &str) -> bool {
 
 /// `arg` as its jsonb column will hold it: the NUL stripped as `push` strips it, escapes decoded,
 /// the last copy of a duplicate key kept. `None` for what serde_json cannot read, which jsonb may
-/// still store (`1e400`).
+/// still store (`1e400`), and for what a later read as a `Value` would replace ([`PlainValue`]).
 fn decoded(arg: &str) -> Option<serde_json::Value> {
-    serde_json::from_str(&strip_json_nul(arg)).ok()
+    serde_json::from_str::<PlainValue>(&strip_json_nul(arg))
+        .ok()
+        .map(|v| v.0)
 }
 
 /// The worker's own test on the whole argument, plus a reserved `WM_*` key or value at any depth,
@@ -123,14 +138,14 @@ fn reserved(s: &str) -> Option<&str> {
 }
 
 fn omitted(s: &str, resource_omitted: &str) -> String {
-    let variable = "The following variable has been omitted for security reasons: ";
+    let variable = "The following variable reference was not resolved: ";
     if let Some(n) = reserved(s) {
         return format!("{variable}{n}");
     }
     RE_RES_VAR
         .replace_all(s, |c: &regex::Captures| match &c[1] {
             "res" => resource_omitted,
-            "encrypted" => "The following encrypted value has been omitted for security reasons: ",
+            "encrypted" => "The following encrypted value was not resolved: ",
             _ => variable,
         })
         .into_owned()
@@ -419,6 +434,109 @@ pub fn approval_token_from_key(key: &str, job_id: uuid::Uuid) -> crate::error::R
     mac.update(job_id.as_bytes());
     mac.update(b"approval_token");
     Ok(hex::encode(mac.finalize().into_bytes()))
+}
+
+/// Resume URLs are signed with a key of their own derived from the workspace key, which signs
+/// other kinds of message too. Every message the workspace key itself signs is longer than this
+/// domain, so none of their signatures equals the derived key.
+const RESUME_KEY_DOMAIN: &[u8] = b"resume_v2";
+
+fn resume_mac(
+    key: &[u8],
+    job_id: uuid::Uuid,
+    resume_id: u32,
+    approver: Option<&str>,
+) -> crate::error::Result<hmac::Hmac<sha2::Sha256>> {
+    use hmac::{Hmac, Mac};
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(key)
+        .map_err(|e| crate::Error::internal_err(format!("HMAC key error: {e}")))?;
+    mac.update(job_id.as_bytes());
+    mac.update(&resume_id.to_be_bytes());
+    if let Some(approver) = approver {
+        mac.update(approver.as_bytes());
+    }
+    Ok(mac)
+}
+
+fn resume_key(workspace_key: &str) -> crate::error::Result<Vec<u8>> {
+    use hmac::{Hmac, Mac};
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(workspace_key.as_bytes())
+        .map_err(|e| crate::Error::internal_err(format!("HMAC key error: {e}")))?;
+    mac.update(RESUME_KEY_DOMAIN);
+    Ok(mac.finalize().into_bytes().to_vec())
+}
+
+/// The signature in a resume or cancel URL of a suspended job.
+pub fn resume_signature(
+    workspace_key: &str,
+    job_id: uuid::Uuid,
+    resume_id: u32,
+    approver: Option<&str>,
+) -> crate::error::Result<String> {
+    use hmac::Mac;
+    let mac = resume_mac(&resume_key(workspace_key)?, job_id, resume_id, approver)?;
+    Ok(hex::encode(mac.finalize().into_bytes()))
+}
+
+/// Whether the bare-key message of a resume URL has the layout of another message the workspace
+/// key signs or has signed: a job token, a Slack payload, an S3 object or an OAuth state (four to
+/// six fields, depending on the release). Any new kind of message must be signed with a key of
+/// its own (as [`resume_key`]) or be listed here.
+fn reads_as_other_token(job_id: uuid::Uuid, resume_id: u32, approver: Option<&str>) -> bool {
+    let tail = [
+        &resume_id.to_be_bytes()[..],
+        approver.unwrap_or_default().as_bytes(),
+    ]
+    .concat();
+    let message = [&job_id.as_bytes()[..], &tail].concat();
+    [
+        VIEW_TOKEN_DOMAIN,
+        PUBLIC_VIEW_TOKEN_DOMAIN,
+        b"approval_token",
+    ]
+    .contains(&tail.as_slice())
+        || message.starts_with(b"slack_payload_v1\0")
+        || message.starts_with(b"file_key=")
+        || std::str::from_utf8(&message).is_ok_and(|m| m.split(':').count() >= 4)
+}
+
+/// Migration whose `installed_on` is when the instance started signing with the resume key.
+const RESUME_KEY_MIGRATION: i64 = 20261201163725;
+
+/// Verify a signature made by [`resume_signature`]. One made with the bare workspace key is taken
+/// only for a job that predates the resume key, plus a day for a rolling upgrade, whose processes
+/// on an older release still sign that way.
+pub async fn verify_resume_signature(
+    db: &DB,
+    w_id: &str,
+    job_id: uuid::Uuid,
+    resume_id: u32,
+    approver: Option<&str>,
+    signature: &[u8],
+) -> crate::error::Result<bool> {
+    use hmac::Mac;
+    let workspace_key = get_workspace_key(w_id, db).await?;
+    let verifies = |key: &[u8]| -> crate::error::Result<bool> {
+        Ok(resume_mac(key, job_id, resume_id, approver)?
+            .verify_slice(signature)
+            .is_ok())
+    };
+    if verifies(&resume_key(&workspace_key)?)? {
+        return Ok(true);
+    }
+    if reads_as_other_token(job_id, resume_id, approver) || !verifies(workspace_key.as_bytes())? {
+        return Ok(false);
+    }
+    Ok(sqlx::query_scalar!(
+        "SELECT EXISTS (SELECT 1 FROM v2_job j, _sqlx_migrations m
+            WHERE j.id = $1 AND j.workspace_id = $2 AND m.version = $3
+              AND j.created_at < m.installed_on + interval '1 day') AS \"accepted!\"",
+        job_id,
+        w_id,
+        RESUME_KEY_MIGRATION,
+    )
+    .fetch_one(db)
+    .await?)
 }
 
 /// Domain separator of the member-audience view token (see [`generate_view_token`]).
@@ -965,7 +1083,7 @@ pub async fn get_reserved_variables(
 })).collect()
 }
 
-async fn get_cached_workspace_envs(conn: &Connection, w_id: &str) -> Vec<(String, String)> {
+pub async fn get_cached_workspace_envs(conn: &Connection, w_id: &str) -> Vec<(String, String)> {
     let cached_envs_o = CUSTOM_ENVS_CACHE.get(w_id).and_then(|(ts, envs)| {
         if ts > chrono::Utc::now().timestamp() - (60 * 15) {
             Some(envs)
@@ -1110,7 +1228,7 @@ mod tests {
             let arg = serde_json::value::RawValue::from_string(s.to_string()).unwrap();
             omit_untrusted_interpolation(
                 [("a".to_string(), arg)].into(),
-                "The following resource has been omitted for security reasons: ",
+                super::UNRESOLVED_RESOURCE,
             )["a"]
                 .get()
                 .to_string()
@@ -1137,10 +1255,38 @@ mod tests {
                 !arg_needs_interpolation(&out) && !out.contains("$WM_"),
                 "{hit}: {out}"
             );
-            assert!(out.contains("omitted for security reasons"), "{hit}: {out}");
+            assert!(out.contains("was not resolved"), "{hit}: {out}");
         }
         assert!(omit(r#"{"n": 1e400, "r": "$var:x"}"#).contains("could not be checked"));
         assert_eq!(omit(r#"{"n": 1e400}"#), r#"{"n": 1e400}"#);
+        // serde_json reads this as the array in the string, NUL still to be stripped.
+        for raw_value in [
+            r#"{"$serde_json::private::RawValue": "[\"$va\\u0000r:x\", \"$var:\"]"}"#,
+            r#"[{"a": 1, "$serde_json::private::Raw\u0000Value": "1"}]"#,
+        ] {
+            assert!(
+                omit(raw_value).contains("could not be checked"),
+                "{raw_value}"
+            );
+        }
+        let args = r#"{"$serde_json::private::Raw\u0000Value": 1, "a": 2}"#;
+        let args = omit_untrusted_interpolation(serde_json::from_str(args).unwrap(), "");
+        assert_eq!(args.keys().collect::<Vec<_>>(), ["a"]);
+    }
+
+    #[test]
+    fn plain_value_refuses_texts_nested_in_texts() {
+        use crate::utils::PlainValue;
+        let mut nested = "1".to_string();
+        for _ in 0..100 {
+            let text = format!("{}{nested}{}", "[".repeat(120), "]".repeat(120))
+                .replace('\\', "\\u005c")
+                .replace('"', "\\u0022");
+            nested = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
+        }
+        assert!(serde_json::from_str::<PlainValue>(&nested).is_err());
+        let v: PlainValue = serde_json::from_str(r#"{"a": [1, 2.5, null, "$x"]}"#).unwrap();
+        assert_eq!(v.0, serde_json::json!({"a": [1, 2.5, null, "$x"]}));
     }
     use crate::error::Error;
     use crate::workspace_crypt::WorkspaceCrypt;

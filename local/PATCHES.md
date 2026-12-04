@@ -7,7 +7,6 @@ This branch, `feature/custom-unlimited`, is Windmill's open-source code with a f
   open-source code leaves as a stub;
 - user creation and password changes, also stubs;
 - workspace auto-add and auto-invite of instance accounts, also a stub;
-- no credentials in the request log;
 - Cargo's version where the build cannot describe a release tag, so version-gated features stay
   on;
 - AI Portal branding: its mark as the favicon and app icons, on the loading screen, sidebar,
@@ -28,8 +27,7 @@ Upstream commit `a72484b2aaeccbd5a2d19e71ee75d21494ea74f4` (`chore(main): releas
 - Image: upstream's `Dockerfile` with `--build-arg features=oss_core,all_languages,jemalloc`.
 - From `backend/`, with `DATABASE_URL` naming a Postgres in which the tests may create databases:
   `cargo test -p windmill-api-integration-tests --test oss_sso_login --test oss_user_management
-  --test oss_auto_invite --test users --test login_link --test workspaces`, and
-  `cargo test -p windmill-api-workspaces --lib redacted_uri`.
+  --test oss_auto_invite --test users --test login_link --test workspaces`.
 - From `frontend/`: `npm run check` and `npx vitest run src/lib/components/sessions/`.
 
 ## Upgrading to a newer upstream release
@@ -327,17 +325,6 @@ Windmill's migrations only move forward: back up the database before a new relea
   official images get both from Enterprise code.
 - **Re-apply**: re-add the declaration and the one-line delegation. If upstream changes the stub's
   signature or `EditAutoInvite`, change `workspaces_oss_local.rs` to match.
-
-### `backend/windmill-api-workspaces/src/remote_deploy.rs`
-
-- **Change**: `RedactedUri`, which formats every request URI the server logs
-  (`windmill-api/src/tracing_init.rs`), also masks the token in `/api/auth/login_link/<token>` and
-  the values of the `token` and `code` query parameters. Unit test
-  `redacted_uri_masks_login_links_and_credential_queries`.
-- **Reason**: the server logs every request at INFO, static pages included, so the authorization
-  code of each SSO sign-in (`/user/login_callback/<provider>?code=`), login-link tokens and
-  `?token=` credentials would land in the logs.
-- **Re-apply**: keep `RedactedUri` the only formatter of logged URIs and extend its lists.
 
 ### `backend/windmill-api-integration-tests/Cargo.toml`
 

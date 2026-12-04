@@ -88,6 +88,7 @@ struct SettingsRow {
     guest_jwt_jwks_url: Option<String>,
     error_handler_fallback_to_instance_alerts: Option<bool>,
     add_admins_and_developers_to_forks: Option<bool>,
+    post_fork_script: Option<String>,
 }
 
 /// Server-owned git sync state (the webhook secret and hook id, the synced sha, the admin
@@ -106,6 +107,7 @@ pub(crate) fn redact_git_sync(git_sync: Option<Value>) -> Option<Value> {
                     "webhook_secret",
                     "webhook_id",
                     "webhook_error",
+                    "webhook_verified_id",
                     "last_synced_sha",
                     "last_pull_status",
                     "enabled_by",
@@ -358,7 +360,7 @@ pub async fn load_settings_document(
              slack_oauth_client_id, slack_oauth_client_secret, ducklake, dbt_warehouses, deploy_ui,
              teams_command_script, public_app_execution_limit_per_minute,
              guest_jwt_public_key, guest_jwt_jwks_url, error_handler_fallback_to_instance_alerts,
-             add_admins_and_developers_to_forks
+             add_admins_and_developers_to_forks, post_fork_script
          FROM workspace_settings
          LEFT JOIN workspace ON workspace.id = workspace_settings.workspace_id
          WHERE workspace_id = $1"#,
@@ -416,7 +418,7 @@ pub async fn load_settings_document(
     // In the order `wmill sync pull` has always written settings.yaml. A key that predates the
     // document and is not marked `always` is written only when set, as it always was; a key
     // added since is always written, so a pulled file states it and from then on manages it.
-    let entries: [(&str, Option<Value>, bool); 33] = [
+    let entries: [(&str, Option<Value>, bool); 34] = [
         ("auto_invite", row.auto_invite, false),
         ("webhook", webhook.map(Value::String), false),
         ("webhook_events", row.webhook_events.map(|e| json!(e)), true),
@@ -498,6 +500,11 @@ pub async fn load_settings_document(
             Some(json!(row
                 .add_admins_and_developers_to_forks
                 .unwrap_or(false))),
+            true,
+        ),
+        (
+            "post_fork_script",
+            row.post_fork_script.map(Value::String),
             true,
         ),
         ("datatable_permissions", Some(datatable_permissions), true),
@@ -778,6 +785,7 @@ const KNOWN_KEYS: &[&str] = &[
     "guest_jwt_jwks_url",
     "error_handler_fallback_to_instance_alerts",
     "add_admins_and_developers_to_forks",
+    "post_fork_script",
     "datatable_permissions",
     "protection_rules",
 ];
@@ -1190,6 +1198,7 @@ fn plan_document(
         "teams_command_script",
         "guest_jwt_public_key",
         "guest_jwt_jwks_url",
+        "post_fork_script",
     ] {
         typed(key, desired.get(key), Value::is_string, "a string")?;
     }
@@ -1231,6 +1240,12 @@ fn plan_document(
         (
             "error_handler",
             "muted_on_user_path",
+            Value::is_boolean,
+            "a boolean",
+        ),
+        (
+            "error_handler",
+            "muted_on_ui_runs",
             Value::is_boolean,
             "a boolean",
         ),
@@ -1279,6 +1294,15 @@ fn plan_document(
                     handler.insert(key.to_string(), Value::Bool(false));
                 }
             }
+        }
+    }
+    // ...but stores this one only when on, so an off one compares as absent.
+    if let Some(handler) = desired
+        .get_mut("error_handler")
+        .and_then(Value::as_object_mut)
+    {
+        if handler.get("muted_on_ui_runs") != Some(&Value::Bool(true)) {
+            handler.remove("muted_on_ui_runs");
         }
     }
     for key in SECRET_KEYS {
@@ -1428,6 +1452,7 @@ fn plan_document(
                 "extra_args": handler.get("extra_args"),
                 "muted_on_cancel": handler.get("muted_on_cancel").and_then(Value::as_bool).unwrap_or(false),
                 "muted_on_user_path": handler.get("muted_on_user_path").and_then(Value::as_bool).unwrap_or(false),
+                "muted_on_ui_runs": handler.get("muted_on_ui_runs").and_then(Value::as_bool).unwrap_or(false),
                 "fallback_to_instance_alerts": if fallback_changes { fallback.and_then(|f| f.as_bool()) } else { None },
             }),
         );
@@ -1695,6 +1720,14 @@ fn plan_document(
         forks,
         Target::Edit(SettingsEdit::AddAdminsAndDevelopersToForks),
         |v| json!({ "add_admins_and_developers_to_forks": v.as_bool().unwrap_or(false) }),
+    );
+
+    let post_fork = p.managed("post_fork_script");
+    p.simple(
+        "post_fork_script",
+        post_fork,
+        Target::Edit(SettingsEdit::PostForkScript),
+        |v| json!({ "path": v.as_str() }),
     );
 
     // As `wmill sync push` always did: a document whose stated settings all match changes
@@ -2358,6 +2391,24 @@ mod tests {
         let d = doc(json!({ "error_handler": { "path": "f/x", "extra_args": {} } }));
         let p = plan_document(cur, d, false, &mc, &DatatableNames::default()).unwrap();
         assert!(p.changes.is_empty(), "{:?}", keys(&p));
+    }
+
+    #[test]
+    fn muted_on_ui_runs_off_matches_a_blob_without_it() {
+        let mc = WorkspaceCrypt::new("k");
+        let names = DatatableNames::default();
+        let mut cur = current();
+        cur.insert(
+            "error_handler".into(),
+            json!({ "path": "f/x", "muted_on_cancel": false, "muted_on_user_path": false }),
+        );
+        let off = doc(json!({ "error_handler": { "path": "f/x", "muted_on_ui_runs": false } }));
+        let p = plan_document(cur.clone(), off, false, &mc, &names).unwrap();
+        assert!(p.changes.is_empty(), "{:?}", keys(&p));
+
+        let on = doc(json!({ "error_handler": { "path": "f/x", "muted_on_ui_runs": true } }));
+        let p = plan_document(cur, on, false, &mc, &names).unwrap();
+        assert_eq!(keys(&p), ["error_handler"]);
     }
 
     #[test]

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import HostWindow from '$lib/components/common/HostWindow.svelte'
+	import { overlayHostActive } from '$lib/components/common/overlayHost.svelte'
 	import DeployOnBehalfOfDialog from '$lib/components/itemSettings/DeployOnBehalfOfDialog.svelte'
 	import { deployAsksOnBehalfOf } from '$lib/components/itemSettings/onBehalfOf'
 	import { movesToAnotherOwner } from '$lib/components/itemSettings/inheritedAccess'
@@ -22,13 +24,7 @@
 		linkedAgentToolsVersion,
 		migrateLinkedAgentToolsScope
 	} from '$lib/components/flows/linkedAgentToolsStore.svelte'
-	import {
-		enterpriseLicense,
-		userStore,
-		userWorkspaces,
-		usedTriggerKinds,
-		workspaceStore
-	} from '$lib/stores'
+	import { enterpriseLicense, userStore, userWorkspaces, usedTriggerKinds } from '$lib/stores'
 	import {
 		generateRandomString,
 		orderedJsonStringify,
@@ -110,6 +106,7 @@
 	import { type TriggerContext, type ScheduleTrigger } from './triggers'
 	import type { SavedAndModifiedValue } from './common/confirmationModal/unsavedTypes'
 	import DeployButton, { type DeployDropdownItem } from './DeployButton.svelte'
+	import { flowUsesWorkspaceScripts, warnAfterDedicatedDeploy } from '$lib/workspaceImports'
 	import OpenInSessionButton from './sessions/OpenInSessionButton.svelte'
 	import { invalidateWorkspacePaths } from './PathNameAutocomplete.svelte'
 	import type { Trigger } from './triggers/utils'
@@ -142,6 +139,7 @@
 	import { editInForkAllowed, editInForkLabel, openEditInFork } from '$lib/utils/editInFork'
 	import { isCloudHosted } from '$lib/cloud'
 	import { UserDraft } from '$lib/userDraft.svelte'
+	import { assertDraftSaved } from './sessions/pageDrawerSession'
 	import { setOpenInSessionHandoff } from './sessions/openInSessionContext'
 	import { getEditorStoragePath, setEditorStoragePath } from './editorStoragePathContext'
 	import { useEditRights, useRoleCapabilities, useTriggerLock } from '$lib/operatorWriteRights'
@@ -485,9 +483,11 @@
 	// window handler; Editor/SimpleEditor/TemplateEditor re-broadcast it
 	// (untyped event, hence the manual listener). A step's code editor also
 	// flushes through its `formatAction`, and a redundant flush is a no-op.
+	const hostActive = overlayHostActive()
 	$effect(() => {
-		window.addEventListener('wm-monaco-save-shortcut', saveDraft)
-		return () => window.removeEventListener('wm-monaco-save-shortcut', saveDraft)
+		const onSaveShortcut = () => hostActive() && saveDraft()
+		window.addEventListener('wm-monaco-save-shortcut', onSaveShortcut)
+		return () => window.removeEventListener('wm-monaco-save-shortcut', onSaveShortcut)
 	})
 
 	// Materialize a brand-new flow's draft before the session preview loads it by
@@ -496,9 +496,15 @@
 	// discardIf baseline, safe only when there is none.
 	async function persistDraftForSession(): Promise<void> {
 		await saveDraft()
-		if (opWorkspace && liveEditorDraftStoragePath && newFlow) {
+		if (!opWorkspace || !liveEditorDraftStoragePath) return
+		if (newFlow) {
 			await UserDraft.forcePersist('flow', liveEditorDraftStoragePath, { workspace: opWorkspace })
 		}
+		assertDraftSaved({
+			workspace: opWorkspace,
+			itemKind: 'flow',
+			path: liveEditorDraftStoragePath
+		})
 	}
 
 	export function computeUnlockedSteps(flow: Flow) {
@@ -674,9 +680,7 @@
 				// One lookup for the whole list: an agent lives in a folder, and the groups and admin
 				// flag that answer for it are per workspace, so the nav user would answer for the wrong
 				// membership when a session editor operates on another workspace.
-				const user =
-					(await getUserExt(opWorkspace ?? '')) ??
-					(opWorkspace === $workspaceStore ? $userStore : undefined)
+				const user = (await getUserExt(opWorkspace ?? '')) ?? operatingUser.in(opWorkspace)
 				const caps = capabilitiesIn(
 					user,
 					$userWorkspaces.find((w) => w.id === opWorkspace)
@@ -866,6 +870,9 @@
 			// included: read the version just written.
 			void deployedItem.refetch()
 			deployButton?.clearMessage()
+			if (flow.dedicated_worker) {
+				warnAfterDedicatedDeploy('flow', $pathStore, flowUsesWorkspaceScripts(flow.value))
+			}
 			onDeploy?.({ path: $pathStore })
 		} catch (err) {
 			onDeployError?.({ error: err })
@@ -1038,18 +1045,16 @@
 	const outerStoragePath = getEditorStoragePath()
 	setEditorStoragePath(() => liveEditorDraftStoragePath ?? outerStoragePath?.())
 
-	// "Open in AI session" target: the URL draft path the editor loads/saves by
-	// (which for a new flow differs from the live-edited friendly `$pathStore`),
-	// falling back to `$pathStore` in drawer mounts that carry no storage path.
-	const sessionTargetPath = $derived(liveEditorDraftStoragePath || $pathStore)
-
 	const aiBuilderShown = $derived(!disableAi && customUi?.topBar?.aiBuilder != false)
 	const showFlowAiButton = $derived(aiBuilderShown && $roleCaps.flows !== 'compose')
 
+	// Targets the draft path the editor loads/saves by, which for a new flow differs from
+	// the live-edited friendly `$pathStore`. A drawer mount has none: its edits are in no
+	// draft, so leaving for a session would lose them.
 	const sessionOpen = $derived(
-		sessionTargetPath
+		indicatorPath
 			? {
-					target: { kind: 'flow' as const, path: sessionTargetPath },
+					target: { kind: 'flow' as const, path: indicatorPath },
 					workspaceId: opWorkspace ?? undefined,
 					beforeOpen: persistDraftForSession
 				}
@@ -1189,8 +1194,7 @@
 			opWorkspace,
 			initialPath,
 			true,
-			$primaryScheduleStore,
-			$userStore
+			$primaryScheduleStore
 		)
 	}
 
@@ -1722,7 +1726,7 @@
 	const flowHasChanged = $derived(flowPreviewContent?.flowHasChanged())
 </script>
 
-<svelte:window onkeydown={onKeyDown} />
+<HostWindow onkeydown={onKeyDown} />
 
 {@render children?.()}
 
