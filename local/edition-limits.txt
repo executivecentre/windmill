@@ -35,6 +35,9 @@ frontend/src/lib/components/sessions/WorkspaceFamilyPicker.svelte: !$enterpriseL
 frontend/src/lib/components/sessions/WorkspaceFamilyPicker.svelte: // the number of non-'admins' workspaces (backend _check_nb_of_workspaces,
 frontend/src/lib/components/sessions/WorkspaceFamilyPicker.svelte: const CE_MAX_NON_ADMIN_WORKSPACES = Number.POSITIVE_INFINITY // local patch: no cap (local/PATCHES.md)
 frontend/src/lib/components/sessions/WorkspaceFamilyPicker.svelte: title="Community edition is limited to {CE_MAX_NON_ADMIN_WORKSPACES +
+frontend/src/lib/components/sessions/forkStaging.svelte.ts: // A fork is a new workspace, which community edition caps (backend _check_nb_of_workspaces).
+frontend/src/lib/components/sessions/forkStaging.svelte.ts: const CE_MAX_NON_ADMIN_WORKSPACES = Number.POSITIVE_INFINITY // local patch: no cap (local/PATCHES.md)
+frontend/src/lib/components/sessions/forkStaging.svelte.ts: workspaces.current.filter((w) => w.id !== 'admins').length < CE_MAX_NON_ADMIN_WORKSPACES)
 frontend/src/lib/components/sessions/sessionState.svelte.ts: // workspaces (backend _check_nb_of_workspaces). An enterprise license
 frontend/src/lib/components/sessions/sessionState.svelte.ts: `Community edition is limited to ${CE_MAX_NON_ADMIN_WORKSPACES + 1} workspaces — archive a workspace or pick one to run in`
 frontend/src/lib/components/sessions/sessionState.svelte.ts: const CE_MAX_NON_ADMIN_WORKSPACES = Number.POSITIVE_INFINITY // local patch: no cap (local/PATCHES.md)

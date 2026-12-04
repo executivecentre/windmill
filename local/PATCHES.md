@@ -92,6 +92,13 @@ Windmill's migrations only move forward: back up the database before a new relea
 - **Reason**: the UI's copy of the workspace cap.
 - **Re-apply**: as for `sessionState.svelte.ts`.
 
+### `frontend/src/lib/components/sessions/forkStaging.svelte.ts`
+
+- **Change**: `CE_MAX_NON_ADMIN_WORKSPACES` is `Number.POSITIVE_INFINITY` instead of `2`, so a
+  Home draft can stage a new fork whatever the number of workspaces.
+- **Reason**: the UI's copy of the workspace cap.
+- **Re-apply**: as for `sessionState.svelte.ts`.
+
 ### `frontend/src/lib/components/sessions/sessionState.test.ts`
 
 - **Change**: the test that expected the cap to refuse a fork now expects the fork to be created.
