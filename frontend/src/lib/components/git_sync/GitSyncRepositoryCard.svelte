@@ -884,20 +884,16 @@
 										</div>
 									{/if}
 								{:else}
+									<!-- Local patch (local/PATCHES.md): not locked behind a license. -->
 									<Toggle
 										checked={repo.auto_pull?.enabled ?? false}
-										disabled={!$enterpriseLicense}
 										options={{
 											right: 'Automatically deploy changes from Git',
 											rightTooltip:
 												'Windmill deploys new commits from the tracked branch into this workspace. Repositories Windmill holds a credential for sync instantly via webhooks with a polling fallback; other token-based repositories are checked about every minute. The webhook also delivers pull request events, which is what posts the diff check on pull requests and, for GitHub repositories, the Windmill CI tests check.'
 										}}
 										on:change={(e) => setAutoPullEnabled(e.detail)}
-									>
-										{#snippet right()}
-											{#if !$enterpriseLicense}<EEOnly />{/if}
-										{/snippet}
-									</Toggle>
+									/>
 									<div class="mt-1">
 										<Toggle
 											disabled={!repo.auto_pull?.enabled}

@@ -7,6 +7,10 @@ This branch, `feature/custom-unlimited`, is Windmill's open-source code with a f
   open-source code leaves as a stub;
 - user creation and password changes, also stubs;
 - workspace auto-add and auto-invite of instance accounts, also a stub;
+- git sync without the cap of 2 workspace members, and both of its directions, which the
+  open-source code leaves out: each deploy in the workspace is committed to the repository, and
+  new commits of the tracked branch are added and updated in the workspace (nothing is deleted
+  there);
 - Cargo's version where the build cannot describe a release tag, so version-gated features stay
   on;
 - AI Portal branding: its mark as the favicon and app icons, on the loading screen, sidebar,
@@ -27,7 +31,8 @@ Upstream commit `a72484b2aaeccbd5a2d19e71ee75d21494ea74f4` (`chore(main): releas
 - Image: upstream's `Dockerfile` with `--build-arg features=oss_core,all_languages,jemalloc`.
 - From `backend/`, with `DATABASE_URL` naming a Postgres in which the tests may create databases:
   `cargo test -p windmill-api-integration-tests --test oss_sso_login --test oss_user_management
-  --test oss_auto_invite --test users --test login_link --test workspaces`.
+  --test oss_auto_invite --test users --test login_link --test workspaces`, and
+  `cargo test --test oss_git_auto_pull`.
 - From `frontend/`: `npm run check` and `npx vitest run src/lib/components/sessions/`.
 
 ## Upgrading to a newer upstream release
@@ -78,6 +83,81 @@ Windmill's migrations only move forward: back up the database before a new relea
   `CREATE_WORKSPACE_REQUIRE_SUPERADMIN` (on unless set to something other than `true`) still
   decides who may create workspaces.
 - **Re-apply**: as for groups, per function.
+- **Change**: `CE_GIT_SYNC_MAX_USERS` is `i64::MAX` instead of `2`.
+- **Reason**: removes the cap of 2 workspace members on git sync (`check_git_sync_access`,
+  `get_git_sync_enabled`). The cap of one repository per workspace stays.
+- **Re-apply**: the same value; if upstream moves the cap, neutralise its comparison only.
+- **Change**: `edit_git_sync_config` and `edit_git_sync_repository` refuse automatic pull only in
+  webhook mode (`auto_pull_needs_webhook`, `AUTO_PULL_WEBHOOK_ONLY_ERROR`) instead of whenever it
+  is enabled.
+- **Reason**: upstream refuses it because its Community build has no poller. This build has one
+  (`backend/src/monitor.rs`) but no webhook receiver, so only a webhook-only repository would
+  never pull.
+- **Re-apply**: narrow both refusals again. The stripping and carrying over of server-owned
+  state around them (`sanitize_client_auto_pull`, `last_synced_sha`, `last_pull_status`) is
+  upstream's and `git_sync_oss_local.rs` relies on it.
+
+### `backend/windmill-git-sync/src/git_sync_oss.rs`
+
+- **Change**: declares `git_sync_oss_local.rs` as `pub mod local`. The deploy hooks
+  `handle_deployment_metadata` and `handle_deployment_metadata_batch`, which do nothing upstream,
+  call `local::deploy_push::push_deployed` and still always return `Ok`.
+- **Reason**: the open-source build has neither automatic pull nor the commit of a deploy to the
+  repository.
+- **Re-apply**: re-add the declaration and the two calls. If a hook gains or loses a parameter,
+  pass `push_deployed` who deployed, what and with which message.
+
+### `backend/windmill-git-sync/src/lib.rs`
+
+- **Change**: without `private`, re-exports `reconcile_and_enqueue_pull`,
+  `record_auto_pull_failure` and `sweep_ci_test_checks` from `git_sync_oss::local`.
+- **Reason**: the names the poller calls, which upstream exports from Enterprise code only.
+- **Re-apply**: re-add the `pub use`. If the poller calls another function of
+  `windmill_git_sync`, or one of these with other arguments, change `git_sync_oss_local.rs`.
+
+### `backend/src/monitor.rs`
+
+- **Change**: the automatic pull poller is no longer gated on `private`: its call in
+  `git_auto_pull_f`, `GIT_AUTO_PULL_LOCK_ID`, `poll_git_auto_pull`, `AUTO_PULL_LAST_POLL`,
+  `AUTO_PULL_POLL_SLACK_S` and `poll_git_auto_pull_inner`. The fork branch sync inside it
+  (`poll_git_fork_branches` and its call) is, as workspace forks are Enterprise only.
+- **Reason**: the poller is open-source code that only its gates keep out of this build. It reads
+  each tracked branch's head about every minute and hands it to `git_sync_oss_local.rs`.
+- **Re-apply**: remove `#[cfg(feature = "private")]` from those six items and put it on the
+  `if auto_pull.sync_forks` statement. The poller's `sqlx::query!` needs its entry in
+  `backend/.sqlx`, which upstream commits; a compile tells.
+
+### `frontend/src/lib/components/git_sync/GitSyncRepositoryCard.svelte`
+
+- **Change**: the "Automatically deploy changes from Git" toggle is neither disabled without a
+  license nor badged Enterprise.
+- **Reason**: the UI's lock on automatic pull.
+- **Re-apply**: remove `disabled={!$enterpriseLicense}` and the `EEOnly` snippet from that toggle
+  only: the toggles next to it stay locked.
+
+### `frontend/src/lib/components/git_sync/setup/ConfigureSyncStep.svelte`
+
+- **Change**: as for `GitSyncRepositoryCard.svelte`, on the setup wizard's "Automatically deploy
+  changes from Git" toggle.
+- **Reason**: as for `GitSyncRepositoryCard.svelte`.
+- **Re-apply**: as for `GitSyncRepositoryCard.svelte`.
+
+### `frontend/src/lib/components/git_sync/GitSyncContext.svelte.ts`
+
+- **Change**: a new connection starts with `auto_pull.enabled` `false` instead of `true`.
+- **Reason**: upstream's Community server refuses that default on save; this one would accept it
+  and start deploying from Git without an admin having chosen to.
+- **Re-apply**: set the default to `false` again wherever a new connection is built.
+
+### `frontend/src/lib/components/git_sync/GitSyncSection.svelte`
+
+- **Change**: the "CE Limited Feature" notice no longer says git sync needs a workspace of at most
+  `max_users` members. "See sync jobs" lists the preview jobs at the paths `git sync pull` and
+  `git sync push` instead of the deployment callbacks.
+- **Reason**: the cap is gone, and `max_users` would print as `i64::MAX`. This build's sync jobs
+  are not deployment callbacks (see `git_sync_oss_local.rs`), so upstream's link lists nothing.
+- **Re-apply**: drop the sentence again; keep the rest of the notice. Point the link at the two
+  job paths again.
 
 ### `frontend/src/lib/components/sessions/sessionState.svelte.ts`
 
@@ -386,6 +466,50 @@ compile.
   username creation, on by default), and sends no `UserAddedWorkspace` instance event, which a
   manual add sends. It leaves out a password account where a `RequireSso` ruleset holds it
   (upstream's `check_new_member_sso`, which every other way into a workspace calls).
+- `backend/windmill-git-sync/src/git_sync_oss_local.rs`: automatic pull from git. Given a tracked
+  branch's head by the poller, it runs the pull direction of `git_sync_oss_local_job.ts` as the
+  admin who last saved the settings with automatic pull on (`enabled_by`), and refuses on the
+  repository's status once that admin is no longer an active admin of the workspace. The synced
+  head moves when the job is queued and moves back if the job fails, whose outcome is read on a
+  later poll (nothing hooks into the worker); a head whose job failed is retried after 10
+  minutes, or at once when a new commit arrives. Polling only, about every minute: no webhook,
+  no fork branches, and no GitHub App repositories, which the poller skips. A private repository
+  needs an HTTPS URL carrying a token; an SSH URL is refused. The server needs `git` and must
+  reach the repository. Both sync jobs are preview jobs, at the paths `git sync pull` and
+  `git sync push`, not deployment callbacks.
+- `backend/windmill-git-sync/src/git_sync_oss_local_push.rs`: the commit of each deploy to the
+  repository. Called by the deploy hooks of `git_sync_oss.rs`, it queues the push direction of
+  `git_sync_oss_local_job.ts` for every repository whose type and path filters the deployed item
+  passes. The job runs as an active admin of the workspace, so whoever deploys needs no access
+  to the repository's credential: the admin who turned automatic pull on, else the user who
+  deployed when an admin, else the admin of longest standing. A workspace without an active
+  admin runs it as the user who deployed. The commit's author is the user who deployed. A deploy made by an automatic pull is
+  not committed, recognised by its deployment message. Users, groups, workspace settings, the
+  encryption key, workspace dependencies and data table migrations are not committed. Neither is
+  a pull request opened for a promotion repository's branch.
+- `backend/windmill-git-sync/src/git_sync_oss_local_job.ts`: both jobs, a Bun script the server
+  sends as the job's code. It uses the CLI of the server's release (`bun x
+  windmill-cli@<version>`, so workers need the npm registry), and refuses a repository without
+  `wmill.yaml`, changing nothing.
+  - Pull clones the tracked branch and runs `wmill sync push --yes --keep-deleted`: items are
+    added and updated, and never deleted, so what exists only in the workspace stays, and an item
+    deleted from the repository must be deleted in the workspace by hand. The first pull compares
+    the whole repository, and overwrites a workspace item at the same path as one in it. Later
+    pulls apply only the items that commits made elsewhere changed since the last pull, so an
+    item deployed in the workspace and not committed yet is kept unless such a commit changed
+    it too, in which case the repository's copy wins. Pull differs from the hub script "Pull
+    from repo" runs on the settings page, which deletes what the repository lacks.
+  - Push exports the deployed items with `wmill sync git-deploy`, the CLI's hidden step for
+    this, then commits and pushes what changed, deletions and renames included. A push refused
+    because the branch moved starts over from a new clone, up to 3 times, so the workspace's
+    copy of the deployed items lands on top of whatever moved the branch. Its commits end with a
+    `Windmill-Workspace: <instance uid>/<workspace>` trailer, which is how a pull knows the
+    commits that are not from elsewhere. The uid is the `uid` global setting, not the base URL,
+    which workers may not have; an instance restored from another's database shares its uid, so
+    the two would take each other's commits for their own.
+- `backend/tests/oss_git_auto_pull.rs`: automatic pull refuses a demoted or deactivated admin,
+  and a deploy queues a push only when the repository syncs the item and no pull made it. It
+  uses upstream's fixture `tests/fixtures/git_sync_autopull_identity.sql`.
 - `frontend/src/lib/branding.ts`: the brand in one place, `BRAND_NAME`, `BRAND_COLOR` and the
   mark (`BRAND_MARK_PATH` in a `BRAND_MARK_SIZE` square). Every patched brand spot reads it;
   `static/logo.svg` repeats the mark and colour, `static/manifest.webmanifest` the name, and the

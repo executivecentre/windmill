@@ -36,6 +36,12 @@ pub use git_sync_oss::{
     tally_deployed_object_changes,
 };
 
+// Local patch (local/PATCHES.md): what the automatic pull poller in `src/monitor.rs` calls.
+#[cfg(not(feature = "private"))]
+pub use git_sync_oss::local::{
+    reconcile_and_enqueue_pull, record_auto_pull_failure, sweep_ci_test_checks,
+};
+
 #[derive(Clone, Debug)]
 pub enum DeployedObject {
     Script {

@@ -5256,8 +5256,18 @@ fn cleanup_legacy_git_sync_settings_in_memory(
     }
 }
 
+// Local patch (local/PATCHES.md): no member cap on git sync (upstream: 2).
 #[cfg(not(feature = "enterprise"))]
-const CE_GIT_SYNC_MAX_USERS: i64 = 2;
+const CE_GIT_SYNC_MAX_USERS: i64 = i64::MAX;
+
+#[cfg(not(feature = "enterprise"))]
+const AUTO_PULL_WEBHOOK_ONLY_ERROR: &str =
+    "Webhook-only automatic pull is an Enterprise Edition feature: this build polls the repository";
+
+#[cfg(not(feature = "enterprise"))]
+fn auto_pull_needs_webhook(auto_pull: &windmill_common::workspaces::AutoPullSettings) -> bool {
+    auto_pull.enabled && auto_pull.mode == windmill_common::workspaces::AutoPullMode::Webhook
+}
 
 /// Promotion on a dev workspace needs the dev-aware sync script (hub >= 28796):
 /// an older pinned script bundles a CLI that force-disables per-item branches
@@ -5497,16 +5507,14 @@ async fn edit_git_sync_config(
             git_sync_settings.repositories.iter(),
         )
         .await?;
-        // Auto-pull is EE-only (see edit_git_sync_repository).
+        // Local patch (local/PATCHES.md): see edit_git_sync_repository.
         #[cfg(not(feature = "enterprise"))]
         if git_sync_settings
             .repositories
             .iter()
-            .any(|r| r.auto_pull.as_ref().is_some_and(|a| a.enabled))
+            .any(|r| r.auto_pull.as_ref().is_some_and(auto_pull_needs_webhook))
         {
-            return Err(Error::BadRequest(
-                "Automatic pull from git is an Enterprise Edition feature".to_string(),
-            ));
+            return Err(Error::BadRequest(AUTO_PULL_WEBHOOK_ONLY_ERROR.to_string()));
         }
         #[cfg(feature = "enterprise")]
         check_dev_promotion_script_version(&db, &w_id, git_sync_settings.repositories.iter())
@@ -5732,18 +5740,16 @@ async fn edit_git_sync_repository(
     )
     .await?;
 
-    // Auto-pull is EE-only: CE builds compile neither the poller nor the webhook
-    // reconciler, so accepting the setting would silently do nothing.
+    // Local patch (local/PATCHES.md): this build compiles the poller but no webhook
+    // receiver, so only a webhook-only repository would silently do nothing.
     #[cfg(not(feature = "enterprise"))]
     if new_config
         .repository
         .auto_pull
         .as_ref()
-        .is_some_and(|a| a.enabled)
+        .is_some_and(auto_pull_needs_webhook)
     {
-        return Err(Error::BadRequest(
-            "Automatic pull from git is an Enterprise Edition feature".to_string(),
-        ));
+        return Err(Error::BadRequest(AUTO_PULL_WEBHOOK_ONLY_ERROR.to_string()));
     }
     #[cfg(feature = "enterprise")]
     check_dev_promotion_script_version(&db, &w_id, std::iter::once(&new_config.repository)).await?;
