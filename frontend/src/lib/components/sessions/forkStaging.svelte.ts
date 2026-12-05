@@ -34,7 +34,7 @@ import {
 
 const WM_FORK_PREFIX = 'wm-fork-'
 // A fork is a new workspace, which community edition caps (backend _check_nb_of_workspaces).
-const CE_MAX_NON_ADMIN_WORKSPACES = 2
+const CE_MAX_NON_ADMIN_WORKSPACES = Number.POSITIVE_INFINITY // local patch: no cap (local/PATCHES.md)
 
 /**
  * Staging a new fork for a Home draft's first send: whether the user may, and the fork staged

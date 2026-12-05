@@ -228,7 +228,9 @@ export function createGitSyncContext(workspace: string) {
 			// polling fallback), forks included. Existing repos load without
 			// auto_pull and stay off until an admin opts in, so upgrades never
 			// start auto-deploying.
-			auto_pull: { enabled: true, mode: 'auto', sync_forks: true },
+			// Local patch (local/PATCHES.md): off here, so nothing deploys from Git until an
+			// admin switches it on.
+			auto_pull: { enabled: false, mode: 'auto', sync_forks: true },
 			fork_open_prs: true
 		})
 		gitSyncTestJobs.push({

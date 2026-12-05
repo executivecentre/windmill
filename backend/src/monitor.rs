@@ -4791,8 +4791,8 @@ pub async fn monitor_db(
 
     // Poll git-sync repositories for new commits and pull them into the
     // workspace (repo → Windmill auto-pull). Runs every 2 iterations.
+    // Local patch (local/PATCHES.md): not gated on `private`, nor are the poller's items below.
     let git_auto_pull_f = async {
-        #[cfg(feature = "private")]
         if server_mode && iteration.is_some() && iteration.as_ref().unwrap().should_run(2) {
             if let Some(db) = conn.as_sql() {
                 poll_git_auto_pull(db).await;
@@ -5209,7 +5209,6 @@ async fn reconcile_unarmed_schedules_inner(db: &Pool<Postgres>) -> error::Result
 
 /// Advisory lock id ensuring only one server replica runs the git auto-pull
 /// poll at a time (adjacent to RESTART_LOCK_ID used for restart coordination).
-#[cfg(feature = "private")]
 const GIT_AUTO_PULL_LOCK_ID: i64 = 737_483_921;
 
 /// Poll every git-sync repository with auto-pull enabled and enqueue a pull when
@@ -5218,7 +5217,6 @@ const GIT_AUTO_PULL_LOCK_ID: i64 = 737_483_921;
 /// Runs on a single replica at a time (advisory lock). Detection is
 /// `git ls-remote`; GitHub-App repositories are skipped here and sync via
 /// webhooks instead (phase 2).
-#[cfg(feature = "private")]
 pub async fn poll_git_auto_pull(db: &Pool<Postgres>) {
     let mut lock_conn = match db.acquire().await {
         Ok(c) => c,
@@ -5264,7 +5262,6 @@ pub async fn poll_git_auto_pull(db: &Pool<Postgres>) {
     tokio::spawn(async move { windmill_git_sync::sweep_ci_test_checks(&db).await });
 }
 
-#[cfg(feature = "private")]
 lazy_static::lazy_static! {
     /// Last auto-pull poll time (unix secs) per `workspace|repo_path`, so each repo
     /// is only probed once per its effective interval instead of every ~60s tick.
@@ -5276,7 +5273,6 @@ lazy_static::lazy_static! {
 
 /// Slack (seconds) subtracted from the effective interval so a repo whose interval
 /// equals the ~60s tick isn't skipped by tick jitter.
-#[cfg(feature = "private")]
 const AUTO_PULL_POLL_SLACK_S: i64 = 30;
 
 /// Advisory lock id ensuring only one server replica maintains git credentials at
@@ -5423,7 +5419,6 @@ async fn maintain_git_credentials_inner(db: &Pool<Postgres>) -> error::Result<()
     Ok(())
 }
 
-#[cfg(feature = "private")]
 async fn poll_git_auto_pull_inner(db: &Pool<Postgres>) -> error::Result<()> {
     use windmill_common::workspaces::{AutoPullMode, WorkspaceGitSyncSettings};
 
@@ -5579,6 +5574,8 @@ async fn poll_git_auto_pull_inner(db: &Pool<Postgres>) -> error::Result<()> {
                     // branch-less resource resolves its default branch via
                     // `ls-remote --symref`, so "HEAD" only remains when that
                     // resolution failed.
+                    // Local patch (local/PATCHES.md): gated, as forks exist on Enterprise only.
+                    #[cfg(feature = "private")]
                     if auto_pull.sync_forks && git_ref != "HEAD" {
                         poll_git_fork_branches(
                             db,

@@ -226,20 +226,16 @@
 				{/if}
 			{:else if !isFork}
 				<div class="flex flex-col gap-1">
+					<!-- Local patch (local/PATCHES.md): not locked behind a license. -->
 					<Toggle
 						checked={repo.auto_pull?.enabled ?? false}
-						disabled={!$enterpriseLicense}
 						options={{
 							right: 'Automatically deploy changes from Git',
 							rightTooltip:
 								'Windmill deploys new commits from the tracked branch into this workspace.'
 						}}
 						on:change={(e) => setAutoPull(e.detail)}
-					>
-						{#snippet right()}
-							{#if !$enterpriseLicense}<EEOnly />{/if}
-						{/snippet}
-					</Toggle>
+					/>
 					{#if repo.auto_pull?.enabled}
 						<span class="text-2xs text-secondary">
 							{managedCredential

@@ -21,7 +21,7 @@
 	import Toggle from '$lib/components/Toggle.svelte'
 	import AccountSettingsDrawers from '$lib/components/account/AccountSettingsDrawers.svelte'
 	import SuperadminSettings from '$lib/components/SuperadminSettings.svelte'
-	import WindmillIcon from '$lib/components/icons/WindmillIcon.svelte'
+	import BrandIcon from '$lib/components/icons/BrandIcon.svelte'
 	import CenteredModal from '$lib/components/CenteredModal.svelte'
 	import { switchWorkspace } from '$lib/storeUtils'
 	import {
@@ -288,7 +288,7 @@
 		{:else}
 			<div class="flex flex-row items-center gap-2 justify-between mb-4">
 				<h2 class="inline-flex gap-2 text-sm font-semibold text-emphasis flex-shrink-0">
-					Workspaces{#if loading}<WindmillIcon spin="fast" />{/if}
+					Workspaces{#if loading}<BrandIcon spin="fast" />{/if}
 				</h2>
 
 				{#if allWorkspaces.length > 1}

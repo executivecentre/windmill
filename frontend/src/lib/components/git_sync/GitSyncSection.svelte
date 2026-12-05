@@ -230,7 +230,7 @@
 					variant={repositories.length > 0 ? 'accent' : 'default'}
 					target="_blank"
 					endIcon={{ icon: ExternalLink }}
-					href={`/runs?job_kinds=deploymentcallbacks&workspace=${$workspaceStore}`}
+					href={`/runs?job_kinds=previews&path=${encodeURIComponent('git sync pull,git sync push')}&workspace=${$workspaceStore}`}
 				>
 					See sync jobs
 				</Button>
@@ -253,10 +253,10 @@
 	{:else if isFreeTier}
 		<div class="mb-2"></div>
 
+		<!-- Local patch (local/PATCHES.md): the member cap is gone, so is its sentence. -->
 		<Alert type="warning" title="CE Limited Feature">
-			Git sync is an EE feature provided in CE for testing and hobbyist use when workspace members
-			&le; {gitSyncStatus.max_users}. Limited to a single repository. Upgrade to EE for multiple
-			repositories, promotion mode, and GitHub App authentication.
+			Limited to a single repository. Upgrade to EE for multiple repositories, promotion mode, and
+			GitHub App authentication.
 		</Alert>
 		<div class="mb-2"></div>
 	{/if}

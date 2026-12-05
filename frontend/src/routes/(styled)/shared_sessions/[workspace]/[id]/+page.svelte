@@ -5,7 +5,7 @@
 	import { LogIn } from 'lucide-svelte'
 	import { Button } from '$lib/components/common'
 	import CenteredModal from '$lib/components/CenteredModal.svelte'
-	import WindmillIcon from '$lib/components/icons/WindmillIcon.svelte'
+	import BrandIcon from '$lib/components/icons/BrandIcon.svelte'
 	import PageHeaderBar from '$lib/components/PageHeaderBar.svelte'
 	import PageHeaderContent from '$lib/components/PageHeaderContent.svelte'
 	import { pageHeader } from '$lib/components/pageHeaderRegistry.svelte'
@@ -127,7 +127,7 @@
 				aria-label="Windmill website"
 				class="shrink-0 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
 			>
-				<WindmillIcon height="20px" width="20px" />
+				<BrandIcon height="20px" width="20px" />
 			</a>
 			<!-- `navHidden` pads the bar for a name that starts the row; here the icon does, so the
 			     name sits as far from it as the sidebar's "Windmill / Home" does from its icon. -->
