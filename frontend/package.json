@@ -39,7 +39,7 @@
 		"@types/lodash": "^4.14.195",
 		"@types/vscode": "^1.83.5",
 		"autoprefixer": "^10.4.13",
-		"cssnano": "^6.0.1",
+		"cssnano": "^10.2.0",
 		"dts-bundle-generator": "^9.5.1",
 		"fake-indexeddb": "^6.2.5",
 		"jsdom": "^29.1.1",
